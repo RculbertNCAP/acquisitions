@@ -105,20 +105,11 @@
     transition:opacity .2s;pointer-events:none}
   .toast.show{opacity:1}
   .banner{background:#f6efe2;color:#7a5e26;padding:8px 20px;font-size:11.5px;border-bottom:1px solid #e7d9bd}
-  /* V166: market intelligence moved to Industrio */
-  #intelbanner:empty{display:none}
-  .intelmoved{background:#fff7ed;border-bottom:1px solid #fed7aa;padding:10px 20px;font-size:12.5px}
-  .intelmoved b{display:block;margin-bottom:3px}
-  /* read-only Market Intelligence tabs: hide every add / edit / delete / pin-move control
-     (map popups are built by Leaflet, so CSS is the reliable way to reach them) */
-  body.mi-ro [onclick^="del('"], body.mi-ro [onclick*=";del('"],
-  body.mi-ro [onclick*="openForm('lease',null)"], body.mi-ro [onclick*="openForm('sale',null)"],
-  body.mi-ro [onclick*="startPinMove("], body.mi-ro [onclick*="relocatePin("],
-  body.mi-ro [onclick*="verifyPins("], body.mi-ro [onclick*="useVerifiedSpot("],
-  body.mi-ro [onclick*="locateComp("], body.mi-ro [onclick*="geocodeMissingComps("],
-  body.mi-ro [onclick*="unmappedByAddress("], body.mi-ro [onclick*="unmappedFind"], body.mi-ro [onclick*="unmappedPlace("],
-  body.mi-ro [id^="unm_addr_"], body.mi-ro [onclick*="dupDelete("], body.mi-ro [onclick*="dupSelAll("], body.mi-ro .dupchk,
-  body.mi-ro [onclick*="addIntel("], body.mi-ro [onclick*="delIntel("]{display:none!important}
+  /* V167: Market Intelligence = the market screens, embedded from ./mi/ (same site, same sign-in) */
+  #mihost{display:none;position:relative;background:#fff}
+  #mihost iframe{display:block;width:100%;border:0;background:#fff}
+  #subnav button.miswitch{margin-left:auto;color:var(--gray);font-weight:normal;font-size:11.5px}
+  #subnav button.miswitch:hover{color:var(--teal)}
   .row2{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   .danger{color:var(--danger);border-color:#e6cccc}
   .danger:hover{background:#f7eded}
@@ -305,8 +296,8 @@
 <div class="banner" id="banner" style="display:none"></div>
 <nav id="topnav"></nav>
 <div id="subnav"></div>
-<div id="intelbanner"></div>
 <div id="root"><div class="empty"><b>Loading…</b>Pulling the latest deals and comps your team has entered.</div></div>
+<div id="mihost"></div>
 <div id="modalroot"></div>
 <div id="modalroot2"></div>
 <datalist id="dl_subasset"></datalist>
@@ -323,31 +314,78 @@ const SEED = {"leasecomps": [], "salecomps": [], "deals": []}; /* Demo/seed data
 
 /* ---------- storage (shared across the team) ---------- */
 /* App version — bumped automatically with every change. Shown in the header. */
-const NB_VERSION = 'v166-intel';
-/* V166: Market intelligence is moving into the Industrio app (path /intel), which reads
-   the same shared database (schema acq) — no data moves. The OWNER sets this to the
-   Industrio app's address, e.g. 'https://<industrio-app>/intel', then publishes.
-   While it is blank, the Market Intelligence tabs work exactly as before.
-   Once it is set: a "moved to Industrio" banner shows on Market Intelligence, and the
-   Lease comps, Sale comps, Properties, Map, Unmapped, Market rent, Comp search and
-   Broker Market Intel tabs become read-only (viewing + CSV export only), so there is
-   one place to edit. Import / export stays fully working — it still writes into the
-   shared database. */
-const INDUSTRIO_INTEL_URL = '';
-/* true while a read-only Market Intelligence tab is showing (never on Import / export,
-   a deal page, or any other view) */
-function miReadOnly(){ return !!INDUSTRIO_INTEL_URL && view==='mi' && !openDeal && tab!=='io'; }
-/* backstop for every edit path on those tabs: blocks the action and says why */
-function miBlocked(){ if(!miReadOnly()) return false; toast('Read-only here — market intelligence is edited in Industrio now.'); return true; }
-const INTEL_PATHS={lease:'/lease',sale:'/sale',props:'/properties',map:'/market',unmapped:'/review',rent:'/rent',search:'/search',intel:'/notes'};
-function intelUrl(sub){ return String(INDUSTRIO_INTEL_URL).replace(/\/+$/,'')+(sub||''); }
-function intelBannerHTML(){
-  if(!INDUSTRIO_INTEL_URL) return '';
-  const btns=TABS.filter(([k])=>INTEL_PATHS[k]).map(([k,l])=>
-    `<a class="btn ${tab===k?'':'ghost '}sm" href="${esc(intelUrl(INTEL_PATHS[k]))}" target="_blank" rel="noopener" style="text-decoration:none">${esc(l)} ↗</a>`).join(' ');
-  return `<div class="intelmoved noprint"><b>Market intelligence has moved to Industrio, one database for all our tools</b>
-    <span class="src">These tabs are read-only now (viewing and CSV export). Import / export still works and feeds the same database.</span>
-    <div class="row2" style="margin-top:8px;flex-wrap:wrap;gap:6px">${btns}</div></div>`;
+const NB_VERSION = 'v168-mi';
+/* V167: Market Intelligence shows the market screens, built separately and served from this
+   site's own folder ./mi/ (same origin, so they use this page's sign-in). V168 (owner, 18 Dec 2026:
+   "remove the brokerage features and carry over the map and market section"): its tabs are Map,
+   Find space and Market, plus the native Import / export tab. The old tabs stay one click away under "Old view", and anyone the
+   screens refuse (they answer access:false) or that don't load within 20 s gets the old tabs
+   automatically. The V166 read-only switch is retired: these two always answer "not read-only". */
+function miReadOnly(){ return false; }
+function miBlocked(){ return false; }
+const MI_NEW=[['n_map','Map',''],['n_find','Find space','find'],['n_market','Market','market']];
+const MI_OLD_FOR={n_map:'map',n_find:'search',n_market:'lease'};
+/* old tabs with no new screen of their own (Properties, Broker notes, Unmapped) open on the Map; they stay under "Old view" */
+const MI_NEW_FOR={map:'n_map',lease:'n_find',sale:'n_find',search:'n_find',rent:'n_market'};
+const MI_WAIT_MS=20000;
+let miOld=(()=>{ try{ return localStorage.getItem('nb_mi_old')==='1'; }catch(_){ return false; } })();
+/* last answer on this device: '0' = refused before, so start on the old tabs and only check quietly */
+const miCachedNo=(()=>{ try{ return localStorage.getItem('nb_mi_access')==='0'; }catch(_){ return false; } })();
+let miAccess=null;            /* null = not known yet on this visit, then true / false */
+let miFrame=null, miTimer=null, miWant=null, miAutoOld=false;
+const miIsNew=k=>MI_NEW.some(([x])=>x===k);
+function miNewOn(){ return !miOld && miAccess!==false && !(miAccess===null && miCachedNo); }
+function miHostHide(){ const h=$('mihost'); if(h) h.style.display='none'; }
+function miFit(){ const h=$('mihost'); if(!h||!miFrame||h.style.display==='none') return;
+  const top=h.getBoundingClientRect().top; miFrame.style.height=Math.max(420,window.innerHeight-Math.max(0,top))+'px'; }
+window.addEventListener('resize',miFit);
+/* the iframe is made once and kept, so moving between tabs never reloads the screens */
+function miEnsureFrame(page){
+  if(miFrame) return;
+  const h=$('mihost'); if(!h) return;
+  miFrame=document.createElement('iframe');
+  miFrame.title='Market intelligence';
+  miFrame.src='./mi/'+(page?page+'/':'');
+  miWant=page;
+  h.appendChild(miFrame);
+  miTimer=setTimeout(()=>{ if(miAccess===null) miRefused(); },MI_WAIT_MS);
+}
+function miGo(page){
+  miWant=page;
+  if(miFrame&&miFrame.contentWindow){ try{ miFrame.contentWindow.postMessage({type:'nb-mi-go',page},location.origin); }catch(_){ } }
+}
+/* the screens said no (or never answered): back to the old tabs, exactly as before */
+function miRefused(){
+  miAccess=false; miHostHide();
+  if(view==='mi'&&!openDeal&&miIsNew(tab)){ tab=MI_OLD_FOR[tab]||'lease'; miAutoOld=true; render(); }
+  else{ const b=document.querySelector('#subnav .miswitch'); if(b&&!miOld) b.remove(); }   /* old tabs already showing: just drop the New view switch */
+}
+window.addEventListener('message',e=>{
+  if(e.origin!==location.origin||!e.data||e.data.type!=='nb-mi') return;
+  if(!miFrame||e.source!==miFrame.contentWindow) return;
+  if(typeof e.data.access==='boolean'){
+    clearTimeout(miTimer);
+    const was=miAccess; miAccess=e.data.access;
+    try{ localStorage.setItem('nb_mi_access',miAccess?'1':'0'); }catch(_){ }
+    if(!miAccess){ if(was!==false) miRefused(); }
+    else if(was!==true&&view==='mi'&&!openDeal&&!miOld&&(miAutoOld||miCachedNo)&&!miIsNew(tab)&&tab!=='io'){
+      miAutoOld=false; tab=MI_NEW_FOR[tab]||'n_map'; render(); }
+  }
+  if('page' in e.data&&miWant!==null&&e.data.page!==miWant) miGo(miWant);
+});
+function miShow(k){
+  const page=(MI_NEW.find(x=>x[0]===k)||MI_NEW[0])[2];
+  $('root').innerHTML='';
+  const h=$('mihost'); if(!h) return;
+  h.style.display='block';
+  if(!miFrame) miEnsureFrame(page); else if(miWant!==page) miGo(page);
+  miFit(); requestAnimationFrame(miFit);
+}
+function miSetOld(on){
+  miOld=!!on; try{ localStorage.setItem('nb_mi_old',miOld?'1':'0'); }catch(_){ }
+  if(miOld){ if(miIsNew(tab)) tab=MI_OLD_FOR[tab]||'lease'; }
+  else if(!miIsNew(tab)&&tab!=='io') tab=MI_NEW_FOR[tab]||'n_map';
+  miAutoOld=false; render();
 }
 
 const KEYS={lease:'nb_leasecomps',sale:'nb_salecomps',deal:'nb_deals',contact:'nb_contacts',intel:'nb_intel'};
@@ -1016,10 +1054,8 @@ function updateCounts(){
 function render(){
   updateCounts();
   renderTopNav();
-  /* V166: read-only Market Intelligence + "moved to Industrio" banner (only when INDUSTRIO_INTEL_URL is set) */
-  { const onMI=!!INDUSTRIO_INTEL_URL && view==='mi' && !openDeal;
-    document.body.classList.toggle('mi-ro', miReadOnly());
-    const ib=$('intelbanner'); if(ib) ib.innerHTML=onMI?intelBannerHTML():''; }
+  /* V167: the embedded market screens show only on their own Market Intelligence tabs */
+  if(!(view==='mi'&&!openDeal&&miNewOn()&&miIsNew(tab))) miHostHide();
   if(MAP && !(view==='mi'&&tab==='map')){ MAP.remove(); MAP=null; }
   if(openDeal){ $('subnav').innerHTML=''; renderDeal(); return; }
   if(view==='pipeline'){ $('subnav').innerHTML=''; renderPipeline(); return; }
@@ -1049,10 +1085,27 @@ function renderTopNav(){
       <b style="color:#fff;font-size:13px">${esc(d?d.name:'')}</b></span>`; }
   $('topnav').innerHTML=html;
 }
-function goView(v){ openDeal=null; view=v; if(v==='mi'&&!['lease','sale','props','map','rent','search','intel','io'].includes(tab)) tab='lease'; render(); }
+function goView(v){ openDeal=null; view=v;
+  if(v==='mi'){
+    if(miNewOn()){ if(!miIsNew(tab)&&tab!=='io') tab=MI_NEW_FOR[tab]||'n_map'; }
+    else{ if(miIsNew(tab)) tab=MI_OLD_FOR[tab]||'lease'; if(!['lease','sale','props','map','rent','search','intel','io'].includes(tab)) tab='lease'; }
+  }
+  render(); }
 function renderMI(){
+  if(!miNewOn()&&miIsNew(tab)) tab=MI_OLD_FOR[tab]||'lease';
+  if(miNewOn()&&(miIsNew(tab)||tab==='io')){
+    $('subnav').innerHTML=MI_NEW.concat([['io','Import / export']]).map(([k,l])=>`<button class="${tab===k?'on':''}" onclick="switchTab('${k}')">${l}</button>`).join('')
+      +`<button class="miswitch" title="Show the earlier Market Intelligence tabs" onclick="miSetOld(true)">Old view</button>`;
+    if(tab==='io'){ miHostHide(); renderIO(); return; }
+    miShow(tab); return;
+  }
+  miHostHide();
+  /* check quietly whether the market screens are open to this account (a hidden frame; never shown from here) */
+  if(miAccess===null&&!miFrame&&!miOld) miEnsureFrame('');
   const unmN=unmappedGroups().length;
-  $('subnav').innerHTML=TABS.map(([k,l])=>`<button class="${tab===k?'on':''}" onclick="switchTab('${k}')">${l}${(k==='unmapped'&&unmN)?' ('+unmN+')':''}</button>`).join('');
+  const canNew=miAccess===true||(miAccess===null&&!miCachedNo);
+  $('subnav').innerHTML=TABS.map(([k,l])=>`<button class="${tab===k?'on':''}" onclick="switchTab('${k}')">${l}${(k==='unmapped'&&unmN)?' ('+unmN+')':''}</button>`).join('')
+    +(canNew?`<button class="miswitch" title="Show the new market screens" onclick="miSetOld(false)">New view</button>`:'');
   if(tab==='props'){ renderProps(); return; }
   if(tab==='map'){ renderMap(); return; }
   if(tab==='unmapped'){ renderUnmapped(); return; }
@@ -3587,7 +3640,12 @@ function updateDeal(id,patch,opts){
   }).catch(e=>{ console.error(e); return false; });
   return _dealWriteChain;
 }
-function goView(v){ openDeal=null; view=v; if(v==='mi'&&!['lease','sale','props','map','rent','search','intel','io'].includes(tab)) tab='lease'; render(); }
+function goView(v){ openDeal=null; view=v;
+  if(v==='mi'){
+    if(miNewOn()){ if(!miIsNew(tab)&&tab!=='io') tab=MI_NEW_FOR[tab]||'n_map'; }
+    else{ if(miIsNew(tab)) tab=MI_OLD_FOR[tab]||'lease'; if(!['lease','sale','props','map','rent','search','intel','io'].includes(tab)) tab='lease'; }
+  }
+  render(); }
 function openDealView(id){ openDeal=id; dealTab='overview'; view='pipeline'; render(); }
 function closeDeal(){ openDeal=null; render(); }
 function toggleFav(id){ const d=DB.deal.find(x=>x.id===id); if(d) updateDeal(id,{favorite:!d.favorite}); }
