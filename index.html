@@ -314,7 +314,7 @@ const SEED = {"leasecomps": [], "salecomps": [], "deals": []}; /* Demo/seed data
 
 /* ---------- storage (shared across the team) ---------- */
 /* App version — bumped automatically with every change. Shown in the header. */
-const NB_VERSION = 'v168-mi';
+const NB_VERSION = 'v169-deal';
 /* V167: Market Intelligence shows the market screens, built separately and served from this
    site's own folder ./mi/ (same origin, so they use this page's sign-in). V168 (owner, 18 Dec 2026:
    "remove the brokerage features and carry over the map and market section"): its tabs are Map,
@@ -5751,7 +5751,7 @@ function renderDeal(){
   else if(dealTab==='calls') content=dealCallLog(d);
   else if(dealTab==='loi') content=dealLOI(d);
   else content=dealTearSheet(d);
-  $('root').innerHTML=`<div class="wrap">${hdr}${content}</div>`;
+  $('root').innerHTML=`<div class="wrap">${hdr}${content}${dealTab==='overview'?dealBuildingMarket(d):''}</div>`;
   afterDealRender(d.id);
 }
 /* Storage build: attach image lists for not-yet-backfilled deals (in memory), then
@@ -6157,6 +6157,31 @@ function believePanel(d){
       <span class="src">${b.rows.length?b.rows.length+' assumption'+(b.rows.length===1?'':'s')+': '+nE+' within the evidence, '+nB+' bet'+(nB===1?'':'s')+(b.rows.length-nE-nB?', '+(b.rows.length-nE-nB)+' not marked':'')+'.':'Typed by the person underwriting; the target is the one confirmed for this deal (standing terms sheet).'}</span></div>
   </div>`;
 }
+/* 18 Dec 2026 (v169): "Building & market" on the deal page. Owner: "All inputs should feed into one
+   single database and all tools should be able to utilize that database data." A collapsible section on the Overview tab
+   that frames ./mi/deal/?id=<deal id> (same site, same sign-in): the building(s) this deal is matched to in the shared
+   database, as the building record shows them (facts, size, units and tenants, vacancy and availability, the
+   Northbridge deal file) and nearby lease and sale comps from every source. Loaded only when opened; remembers
+   open/closed on this device. Hidden for anyone the market screens refuse (miAccess false). */
+let bmOpen=(()=>{ try{ return localStorage.getItem('nb_bm_open')==='1'; }catch(_){ return false; } })();
+function dealBuildingMarket(d){
+  if(miAccess===false) return '';
+  return `<details class="card" id="bmsec" ${bmOpen?'open':''} ontoggle="bmToggle(this,'${esc(d.id)}')" style="margin-top:14px">
+    <summary style="cursor:pointer;font-weight:bold;color:#0A3635;font-size:14px">Building &amp; market <span style="font-weight:normal;color:#5F716F;font-size:12px">\u00b7 the matched building record, units and tenants, nearby comps \u00b7 shared database</span></summary>
+    <div id="bmhost" style="margin-top:10px">${bmOpen?bmFrame(d.id):''}</div>
+  </details>`;
+}
+function bmFrame(id){ return `<iframe id="bmframe" title="Building and market" src="./mi/deal/?id=${encodeURIComponent(id)}" style="width:100%;height:600px;border:0;display:block"></iframe>`; }
+function bmToggle(el,id){
+  bmOpen=el.open; try{ localStorage.setItem('nb_bm_open',bmOpen?'1':'0'); }catch(_){ }
+  const h=$('bmhost'); if(bmOpen&&h&&!h.querySelector('iframe')) h.innerHTML=bmFrame(id);
+}
+/* the panel tells its height ({type:'nb-mi', height}); only this frame's messages are read */
+window.addEventListener('message',e=>{
+  if(e.origin!==location.origin||!e.data||e.data.type!=='nb-mi'||typeof e.data.height!=='number') return;
+  const f=$('bmframe'); if(!f||e.source!==f.contentWindow) return;
+  f.style.height=Math.max(240,Math.min(8000,e.data.height))+'px';
+});
 function dealOverview(d){
   const loiBlock=(d.status==='LOI Issued'||d.status==='LOI Accepted')?(()=>{
     const price=(d.loi&&Number(d.loi.price)>0)?Number(d.loi.price):(Number(d.price)||0);
