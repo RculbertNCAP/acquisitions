@@ -105,6 +105,20 @@
     transition:opacity .2s;pointer-events:none}
   .toast.show{opacity:1}
   .banner{background:#f6efe2;color:#7a5e26;padding:8px 20px;font-size:11.5px;border-bottom:1px solid #e7d9bd}
+  /* V166: market intelligence moved to Industrio */
+  #intelbanner:empty{display:none}
+  .intelmoved{background:#fff7ed;border-bottom:1px solid #fed7aa;padding:10px 20px;font-size:12.5px}
+  .intelmoved b{display:block;margin-bottom:3px}
+  /* read-only Market Intelligence tabs: hide every add / edit / delete / pin-move control
+     (map popups are built by Leaflet, so CSS is the reliable way to reach them) */
+  body.mi-ro [onclick^="del('"], body.mi-ro [onclick*=";del('"],
+  body.mi-ro [onclick*="openForm('lease',null)"], body.mi-ro [onclick*="openForm('sale',null)"],
+  body.mi-ro [onclick*="startPinMove("], body.mi-ro [onclick*="relocatePin("],
+  body.mi-ro [onclick*="verifyPins("], body.mi-ro [onclick*="useVerifiedSpot("],
+  body.mi-ro [onclick*="locateComp("], body.mi-ro [onclick*="geocodeMissingComps("],
+  body.mi-ro [onclick*="unmappedByAddress("], body.mi-ro [onclick*="unmappedFind"], body.mi-ro [onclick*="unmappedPlace("],
+  body.mi-ro [id^="unm_addr_"], body.mi-ro [onclick*="dupDelete("], body.mi-ro [onclick*="dupSelAll("], body.mi-ro .dupchk,
+  body.mi-ro [onclick*="addIntel("], body.mi-ro [onclick*="delIntel("]{display:none!important}
   .row2{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   .danger{color:var(--danger);border-color:#e6cccc}
   .danger:hover{background:#f7eded}
@@ -291,6 +305,7 @@
 <div class="banner" id="banner" style="display:none"></div>
 <nav id="topnav"></nav>
 <div id="subnav"></div>
+<div id="intelbanner"></div>
 <div id="root"><div class="empty"><b>Loading…</b>Pulling the latest deals and comps your team has entered.</div></div>
 <div id="modalroot"></div>
 <div id="modalroot2"></div>
@@ -308,7 +323,32 @@ const SEED = {"leasecomps": [], "salecomps": [], "deals": []}; /* Demo/seed data
 
 /* ---------- storage (shared across the team) ---------- */
 /* App version — bumped automatically with every change. Shown in the header. */
-const NB_VERSION = 'v165';
+const NB_VERSION = 'v166-intel';
+/* V166: Market intelligence is moving into the Industrio app (path /intel), which reads
+   the same shared database (schema acq) — no data moves. The OWNER sets this to the
+   Industrio app's address, e.g. 'https://<industrio-app>/intel', then publishes.
+   While it is blank, the Market Intelligence tabs work exactly as before.
+   Once it is set: a "moved to Industrio" banner shows on Market Intelligence, and the
+   Lease comps, Sale comps, Properties, Map, Unmapped, Market rent, Comp search and
+   Broker Market Intel tabs become read-only (viewing + CSV export only), so there is
+   one place to edit. Import / export stays fully working — it still writes into the
+   shared database. */
+const INDUSTRIO_INTEL_URL = '';
+/* true while a read-only Market Intelligence tab is showing (never on Import / export,
+   a deal page, or any other view) */
+function miReadOnly(){ return !!INDUSTRIO_INTEL_URL && view==='mi' && !openDeal && tab!=='io'; }
+/* backstop for every edit path on those tabs: blocks the action and says why */
+function miBlocked(){ if(!miReadOnly()) return false; toast('Read-only here — market intelligence is edited in Industrio now.'); return true; }
+const INTEL_PATHS={lease:'/lease',sale:'/sale',props:'/properties',map:'/market',unmapped:'/review',rent:'/rent',search:'/search',intel:'/notes'};
+function intelUrl(sub){ return String(INDUSTRIO_INTEL_URL).replace(/\/+$/,'')+(sub||''); }
+function intelBannerHTML(){
+  if(!INDUSTRIO_INTEL_URL) return '';
+  const btns=TABS.filter(([k])=>INTEL_PATHS[k]).map(([k,l])=>
+    `<a class="btn ${tab===k?'':'ghost '}sm" href="${esc(intelUrl(INTEL_PATHS[k]))}" target="_blank" rel="noopener" style="text-decoration:none">${esc(l)} ↗</a>`).join(' ');
+  return `<div class="intelmoved noprint"><b>Market intelligence has moved to Industrio, one database for all our tools</b>
+    <span class="src">These tabs are read-only now (viewing and CSV export). Import / export still works and feeds the same database.</span>
+    <div class="row2" style="margin-top:8px;flex-wrap:wrap;gap:6px">${btns}</div></div>`;
+}
 
 const KEYS={lease:'nb_leasecomps',sale:'nb_salecomps',deal:'nb_deals',contact:'nb_contacts',intel:'nb_intel'};
 const SEEDKEY={lease:'leasecomps',sale:'salecomps',deal:'deals'};
@@ -976,6 +1016,10 @@ function updateCounts(){
 function render(){
   updateCounts();
   renderTopNav();
+  /* V166: read-only Market Intelligence + "moved to Industrio" banner (only when INDUSTRIO_INTEL_URL is set) */
+  { const onMI=!!INDUSTRIO_INTEL_URL && view==='mi' && !openDeal;
+    document.body.classList.toggle('mi-ro', miReadOnly());
+    const ib=$('intelbanner'); if(ib) ib.innerHTML=onMI?intelBannerHTML():''; }
   if(MAP && !(view==='mi'&&tab==='map')){ MAP.remove(); MAP=null; }
   if(openDeal){ $('subnav').innerHTML=''; renderDeal(); return; }
   if(view==='pipeline'){ $('subnav').innerHTML=''; renderPipeline(); return; }
@@ -1048,6 +1092,7 @@ function exportIntelCSV(){
     list.map(e=>[e.date||'',e.who||'',(e.markets||[]).join('; '),(e.sectors||[]).join('; '),e.text||'',e.dealName||'']));
 }
 function renderIntel(){
+  const ro=miReadOnly(); /* V166: read-only once market intelligence lives in Industrio */
   const all=intelEntries();
   const mkts=[...new Set(all.flatMap(e=>e.markets))].sort();
   const secs=[...new Set(all.flatMap(e=>e.sectors).concat(SECTORS))].sort();
@@ -1066,11 +1111,11 @@ function renderIntel(){
       <div class="clmeta"><b>${esc(e.when)}</b>${e.who?(' \u00b7 with '+esc(e.who)):''}
          \u00b7 <span class="src">market intel</span>
         ${pills(e)}
-        <button class="rowdel" style="float:right" onclick="delIntel('${e.id}')">\u00d7</button></div>
-      <textarea class="clbody" onchange="editIntel('${e.id}',this.value)">${esc(e.text)}</textarea>
+        ${ro?'':`<button class="rowdel" style="float:right" onclick="delIntel('${e.id}')">\u00d7</button>`}</div>
+      <textarea class="clbody" ${ro?'readonly':`onchange="editIntel('${e.id}',this.value)"`}>${esc(e.text)}</textarea>
     </div>`).join('');
   $('root').innerHTML=`<div class="wrap">
-    <div class="panel" style="margin-top:16px"><h4>Log market intel <span class="tagq">\u2014 general market colour only; deal-specific calls stay on each deal\u2019s Call Log tab</span></h4>
+    ${ro?'':`<div class="panel" style="margin-top:16px"><h4>Log market intel <span class="tagq">\u2014 general market colour only; deal-specific calls stay on each deal\u2019s Call Log tab</span></h4>
       <div class="row2" style="margin-bottom:8px">
         <input type="text" id="mi_who" list="mi_who_list" placeholder="Who was on the call" title="Naming a contact links this note to their contact page" style="max-width:220px"><datalist id="mi_who_list">${whoDl}</datalist>
         <input type="text" id="mi_mkts" list="mi_mkt_list" placeholder="Market(s), comma-separated" style="max-width:220px"><datalist id="mi_mkt_list">${mktDl}</datalist>
@@ -1078,8 +1123,8 @@ function renderIntel(){
       </div>
       <textarea class="paste" id="mi_text" placeholder="What they\u2019re seeing \u2014 pricing, demand, who\u2019s bidding, upcoming listings\u2026" style="min-height:110px"></textarea>
       <div class="row2" style="margin-top:8px"><button class="btn" onclick="addIntel()">Add intel note</button></div>
-    </div>
-    <div class="panel"><h4>Conversations <span class="tagq">\u2014 ${list.length} of ${all.length} note${all.length===1?'':'s'}</span></h4>
+    </div>`}
+    <div class="panel"${ro?' style="margin-top:16px"':''}><h4>Conversations <span class="tagq">\u2014 ${list.length} of ${all.length} note${all.length===1?'':'s'}</span></h4>
       <div class="row2" style="margin:6px 0 10px">
         <select onchange="iSet('market',this.value)"><option value="">All markets</option>${mkts.map(m=>`<option ${iFilt.market===m?'selected':''}>${esc(m)}</option>`).join('')}</select>
         <select onchange="iSet('sector',this.value)"><option value="">All asset classes</option>${secs.map(x=>`<option ${iFilt.sector===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
@@ -1087,11 +1132,12 @@ function renderIntel(){
         <input type="text" placeholder="Search notes, people, deals\u2026" value="${esc(iFilt.q||'')}" oninput="iFilt.q=this.value" onchange="render()" onkeydown="if(event.key==='Enter')render()" style="min-width:220px">
         ${(iFilt.market||iFilt.sector||iFilt.q)?'<button class="btn ghost sm" onclick="iFilt={market:\'\',sector:\'\',q:\'\'};render()">Clear</button>':''}
       </div>
-      ${rows||'<div class="src">No notes match \u2014 log general market intel above.</div>'}
+      ${rows||(ro?'<div class="src">No notes match.</div>':'<div class="src">No notes match \u2014 log general market intel above.</div>')}
     </div>
   </div>`;
 }
 async function addIntel(){
+  if(miBlocked()) return;
   const t=($('mi_text')?$('mi_text').value:'').trim(); if(!t){ toast('Type the note first.'); return; }
   const e={id:uid('MI'),ts:Date.now(),when:new Date().toLocaleString('en-CA',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),
     who:($('mi_who')?$('mi_who').value:'').trim(),markets:splitTags($('mi_mkts')?$('mi_mkts').value:''),sectors:splitTags($('mi_secs')?$('mi_secs').value:''),text:t};
@@ -1101,12 +1147,14 @@ async function addIntel(){
   DB.intel=fresh; render(); toast('Intel note added.');
 }
 async function editIntel(id,text){
+  if(miBlocked()) return;
   let cur=await sget(KEYS.intel); if(!Array.isArray(cur)) cur=(Array.isArray(DB.intel)?DB.intel:[]).slice();
   const fresh=cur.map(e=>e&&e.id===id?Object.assign({},e,{text}):e);
   if(await sset(KEYS.intel,fresh)===false) return;
   DB.intel=fresh;
 }
 async function delIntel(id){
+  if(miBlocked()) return;
   if(!confirm('Delete this intel note for the whole team?')) return;
   let cur=await sget(KEYS.intel); if(!Array.isArray(cur)) cur=(Array.isArray(DB.intel)?DB.intel:[]).slice();
   const fresh=cur.filter(e=>e&&e.id!==id);
@@ -1179,7 +1227,7 @@ function toolbarHTML(){
     <span class="grow"></span>
       <button class="btn ghost sm" onclick="exportTabCSV()" title="Download the rows listed below as CSV (respects the filters; clear them to export everything)">Export CSV</button>${stat}
     ${tab==='sale'?`<button class="btn ghost" onclick="openCostarUpload()" title="Upload one or more CoStar sale-comp exports (.xlsx / .csv) at once">Bulk upload (CoStar)</button>`:''}
-    <button class="btn" onclick="openForm('${tab}',null)">+ Add ${label}</button>
+    ${miReadOnly()?'':`<button class="btn" onclick="openForm('${tab}',null)">+ Add ${label}</button>`}
   </div>`;
 }
 function tableHTML(rows){
@@ -1188,7 +1236,7 @@ function tableHTML(rows){
   const head=cols.map(c=>`<th class="${c.r?'r':''}" onclick="sortBy('${c.k}')">${c.h}${sortKey[tab]===c.k?(sortDir[tab]>0?' ▲':' ▼'):''}</th>`).join('')+'<th></th>';
   const body=rows.map(r=>`<tr onclick="openForm('${tab}','${r.id}')">`+
     cols.map(c=>`<td class="${c.r?'r':''}">${c.cell(r)}</td>`).join('')+
-    `<td style="text-align:right"><button class="rowdel" title="Delete" onclick="event.stopPropagation();del('${tab}','${r.id}')">×</button></td></tr>`).join('');
+    `<td style="text-align:right">${miReadOnly()?'':`<button class="rowdel" title="Delete" onclick="event.stopPropagation();del('${tab}','${r.id}')">×</button>`}</td></tr>`).join('');
   return `<div class="wrap"><div class="tablecard tblscroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 function wAvgRent(rows){ let a=0,w=0; rows.forEach(r=>{ const rent=parseFloat(r.baseRentPSF),ar=parseFloat(r.areaSF);
@@ -1258,9 +1306,12 @@ function escScheduleHTML(rec){
   </div>`;
 }
 function openForm(type,id){
+  /* V166: on read-only Market Intelligence tabs a comp opens for viewing only */
+  const ro=miReadOnly()&&(type==='lease'||type==='sale');
+  if(ro&&!id){ miBlocked(); return; }
   const rec = id ? DB[type].find(r=>r.id===id) : {};
   const fields=FORMS[type];
-  const title=(id?'Edit ':'Add ')+({lease:'lease comp',sale:'sale comp',deal:'deal'}[type]);
+  const title=ro?('View '+({lease:'lease comp',sale:'sale comp'}[type])):((id?'Edit ':'Add ')+({lease:'lease comp',sale:'sale comp',deal:'deal'}[type]));
   const subOptsFor=at=>{ const o=(SUBSECTORS[at]||[]).slice();
     const cur=rec.submarket!=null?String(rec.submarket):'';
     if(cur&&!o.includes(cur)) o.unshift(cur); return o; };
@@ -1278,11 +1329,13 @@ function openForm(type,id){
   $('modalroot').innerHTML=`<div class="ov" onclick="if(event.target===this)closeModal()">
     <div class="modal"><h3>${title}</h3>
       <div class="body"><div class="grid">${inputs}</div>${(type==='lease'&&liveEscalations(rec).length)?escScheduleHTML(rec):''}${(type==='sale'&&id)?saleHistoryHTML(rec):''}</div>
-      <div class="foot"><span class="grow">${id?'Provenance & as-of date keep this auditable.':'New records are shared with your team.'}</span>
+      ${ro?`<div class="foot"><span class="grow">Read-only — edit this comp in Industrio (Market intelligence).</span>
+        <button class="btn ghost" onclick="closeModal()">Close</button>
+      </div>`:`<div class="foot"><span class="grow">${id?'Provenance & as-of date keep this auditable.':'New records are shared with your team.'}</span>
         ${id?`<button class="btn ghost danger" onclick="del('${type}','${id}',true)">Delete</button>`:''}
         <button class="btn ghost" onclick="closeModal()">Cancel</button>
         <button class="btn" onclick="saveForm('${type}','${id||''}')">${id?'Save changes':'Add record'}</button>
-      </div>
+      </div>`}
     </div></div>`;
   /* Sub-Asset options follow the Asset type; industrial-only fields show only
      for Industrial comps */
@@ -1298,9 +1351,11 @@ function openForm(type,id){
     };
     atEl.addEventListener('change',wire); wire();
   }
+  if(ro) document.querySelectorAll('#modalroot .modal input, #modalroot .modal select, #modalroot .modal textarea').forEach(el=>{ el.disabled=true; });
 }
 function closeModal(){ $('modalroot').innerHTML=''; const m2=$('modalroot2'); if(m2) m2.innerHTML=''; }
 async function saveForm(type,id){
+  if((type==='lease'||type==='sale')&&miBlocked()) return;
   const obj=id ? {...DB[type].find(r=>r.id===id)} : {id:uid(type[0].toUpperCase()),recordType:type};
   FORMS[type].forEach(([k,,t])=>{ let v=$('f_'+k).value;
     if(t==='number'){ v=v.trim()===''?'':Number(v); }
@@ -1317,6 +1372,7 @@ async function upsert(type,obj){
   await sset(KEYS[type],fresh); DB[type]=fresh; render();
 }
 async function del(type,id,fromModal){
+  if((type==='lease'||type==='sale')&&miBlocked()) return;
   const rec=DB[type].find(r=>r.id===id); if(!rec) return;
   const nm=rec.tenant||rec.property||rec.name||'this record';
   if(!confirm('Delete '+nm+'? This removes it for the whole team.')) return;
@@ -1415,6 +1471,7 @@ async function geocodeMissingComps(types,notify){
   } finally { GEO_RUN=false; }
 }
 async function locateComp(type,id){
+  if(miBlocked()) return;
   const r=(DB[type]||[]).find(x=>x.id===id); if(!r) return;
   toast('Locating '+(r.property||'comp')+'\u2026');
   const hit=await geocodeBest(compGeoQuery(r),compGeoPrefer(r));
@@ -1439,6 +1496,7 @@ let mapFocus=null, mapView=null;
    the true location — every comp at that property moves together. */
 let PIN_MOVE=null; /* {type,ids:[..],label} */
 function startPinMove(type,idsCsv,label){
+  if(miBlocked()) return;
   PIN_MOVE={type,ids:String(idsCsv).split(',').filter(Boolean),label:label||''};
   try{ MAP.closePopup(); }catch(_){ }
   const el=$('mapc'); if(el) el.style.cursor='crosshair';
@@ -1482,6 +1540,7 @@ async function geoSecondOpinion(q){
   return null;
 }
 async function verifyPins(){
+  if(miBlocked()) return;
   if(VERIFY_RUN){ toast('Verification is already running.'); return; }
   const targets=[];
   DB.deal.forEach(d=>(d.properties||[]).forEach(pr=>{
@@ -1515,6 +1574,7 @@ async function verifyPins(){
   buildMap();
 }
 async function useVerifiedSpot(dealId,propId){
+  if(miBlocked()) return;
   const d=DB.deal.find(x=>x.id===dealId);
   const pr=d&&(d.properties||[]).find(x=>x.id===propId);
   if(!pr||!pr.geoVerify||pr.geoVerify.status!=='differs') return;
@@ -1586,6 +1646,7 @@ async function syncPropertyCoords(addrs,lat,lng){
   return moved;
 }
 async function relocatePin(type,idsCsv){
+  if(miBlocked()) return;
   const ids=String(idsCsv).split(',').filter(Boolean);
   const r=(DB[type]||[]).find(c=>c.id===ids[0]); if(!r) return;
   toast('Re-locating '+(r.property||'')+'\u2026');
@@ -2597,6 +2658,7 @@ function dupPanelHTML(dups,bySrc){
     +'<div class="row2" style="margin-top:10px"><button class="btn danger sm" id="dup_btn" '+(n?'':'disabled')+' onclick="dupDelete()">Delete '+n+' selected</button><span class="src">Unticked rows stay exactly as they are.</span></div></div>';
 }
 async function dupDelete(){
+  if(miBlocked()) return;
   const dups=dupSelected(dupFind()); if(!dups.length) return;
   if(!confirm('Delete '+dups.length+' duplicate lease comp'+(dups.length===1?'':'s')+'?\n\nEach one repeats another comp (same tenant, area, rent and expiry in the same market). The copy kept is the one linked to a deal, or the one with a pin.')) return;
   const gone=new Set(dups.map(d=>d.r.id));
@@ -2652,6 +2714,7 @@ async function unmappedApplyPin(g,lat,lng){
   return ok>0;
 }
 async function unmappedByAddress(gid){
+  if(miBlocked()) return;
   const g=UNM[gid]; if(!g) return;
   const el=$('unm_addr_'+gid); const q=String((el&&el.value)||'').trim();
   if(q.length<5){ toast('Paste the full address first \u2014 or a pair of coordinates like 43.81, -79.52.'); return; }
@@ -2672,6 +2735,7 @@ async function unmappedByAddress(gid){
   if(ok&&view==='mi'&&tab==='unmapped') renderUnmapped();
 }
 async function unmappedFind(gid){
+  if(miBlocked()) return;
   const g=UNM[gid]; if(!g) return;
   toast('Looking up '+g.label+'\u2026');
   if(g.kind==='prop'){
@@ -2685,6 +2749,7 @@ async function unmappedFind(gid){
   if(view==='mi'&&tab==='unmapped') renderUnmapped();
 }
 async function unmappedFindAll(){
+  if(miBlocked()) return;
   const st=$('unm_status'); if(st) st.textContent='Looking up addresses \u2014 about one per second. Keep this tab open.';
   /* buildings first: locating a building pins every comp at its address, so comps never get a second, different lookup */
   for(const d of (DB.deal||[]).slice()){
@@ -2694,6 +2759,7 @@ async function unmappedFindAll(){
   if(view==='mi'&&tab==='unmapped') renderUnmapped();
 }
 async function unmappedPlace(gid){
+  if(miBlocked()) return;
   const g=UNM[gid]; if(!g) return;
   mapLayers=Object.assign({},mapLayers,{lease:(g.kind!=='sale')||mapLayers.lease,sale:(g.kind==='sale')||mapLayers.sale,props:true});
   mapLayer=(g.kind==='sale')?'sale':'lease'; openDeal=null; view='mi'; tab='map'; render();
@@ -2894,13 +2960,7 @@ function renderIO(){
         <input type="file" id="di_file" accept=".json,application/json" multiple style="display:none"></div>
       <div id="di_preview"></div>
     </div>
-    <div class="panel">
-      <h4>Reset <span class="tagq">— careful: team-wide and not undoable</span></h4>
-      <p>Deletes every lease and sale comp from the shared database, for the whole team. Deals and their rent rolls are untouched. Use the per-tab <b>Export CSV</b> buttons (Lease comps / Sale comps / Properties) to take a backup first.</p>
-      <div class="row2">
-        <button class="btn ghost danger" onclick="clearAll()">Clear all comps</button>
-      </div>
-    </div>
+    <!-- V166: the team-wide "Clear all comps" reset was removed (owner rule: comps are never purged). -->
   </div>`;
   STAGED=[]; PENDING_DOC=null; PENDING_NAME=''; dimpWire(); csWire();
   const dz=$('dropzone'), fi=$('si_file');
@@ -3463,6 +3523,10 @@ function csWire(){
 /* Sale comps tab -> straight to the bulk uploader with the file picker open */
 function openCostarUpload(){ tab='io'; render(); const p=$('cs_panel'); if(p) p.scrollIntoView({block:'start'}); const fi=$('cs_file'); if(fi) fi.click(); }
 
+/* V166: UNREACHABLE on purpose. The "Clear all comps" button that called this was removed
+   from Import / export — owner rule: comps are never purged (leased/sold history is kept
+   for good, and the same comps now feed Industrio and the other tools from one database).
+   Kept only so old references don't break; nothing in the page calls it. */
 async function clearAll(){
   const n=(DB.lease||[]).length+(DB.sale||[]).length;
   const typed=prompt('This deletes ALL '+n+' lease and sale comps for the WHOLE TEAM and cannot be undone.\n\nType DELETE to confirm:');
@@ -5176,13 +5240,13 @@ async function saveDealFormInner(id){
   DEAL_DOCS=[]; DEAL_RR=null; DEAL_CF=null; DEAL_LEASE=null; DEAL_OPEX=null; DEAL_TEAM=null; DEAL_PROPS=null; DEAL_PROPUSES=null; DEAL_PROPSITES=null; closeModal(); render(); toast((id?'Deal saved.':'Deal created.')+rrn+cpn+phn+spn+gn);
 }
 async function deleteDeal(id){ const d=DB.deal.find(x=>x.id===id); if(!confirm('Delete '+(d?d.name:'this deal')+'? Removes it for the whole team (documents, photos, map pins, pipeline).')) return;
-  /* comps logged FROM this deal are independent market data — ask separately */
+  /* V166: comps logged FROM this deal are independent market data and are ALWAYS kept
+     (owner rule: comps are never purged; they feed Industrio and the other tools from the
+     one shared database). Deleting the deal no longer offers to delete them. Each comp
+     keeps its dealId as a harmless historical tag: nothing requires that deal to exist
+     (liveUnitForComp falls back to the comp's own figures when the deal is gone). */
   const lc=(DB.lease||[]).filter(r=>r&&r.dealId===id), sc=(DB.sale||[]).filter(r=>r&&r.dealId===id);
-  let dropComps=false;
-  if(lc.length||sc.length){
-    const what=[lc.length?(lc.length+' lease comp'+(lc.length>1?'s':'')):'',sc.length?(sc.length+' sale comp'+(sc.length>1?'s':'')):''].filter(Boolean).join(' and ');
-    dropComps=confirm('This deal also logged '+what+' (map / Market Intelligence).\n\nOK = delete those too\nCancel = keep them as market comps (their data stays; the link back to the deal goes away).');
-  }
+  const dropComps=false;
   const fresh=attachImgsFromMem(((await sget(KEYS.deal))||DB.deal.slice()).filter(x=>x.id!==id));
   await sdel('nb_imgs_'+id); await sdel('nb_altrio_'+id);
   for(const doc of (d&&d.docs||[])){ if(doc.stored) await sdel('nb_doc_'+doc.id); }
@@ -5195,12 +5259,6 @@ async function deleteDeal(id){ const d=DB.deal.find(x=>x.id===id); if(!confirm('
       if(doc.path) paths.push(doc.path);
       try{ paths.push(...await storeListFolder('docs/'+doc.id)); }catch(e){ console.error(e); } }
     await storeRemove(paths);
-  }
-  if(dropComps){
-    if(lc.length){ let cur=await sget(KEYS.lease); if(!Array.isArray(cur)) cur=(DB.lease||[]).slice();
-      cur=cur.filter(r=>!(r&&r.dealId===id)); if(await sset(KEYS.lease,cur)!==false) DB.lease=cur; }
-    if(sc.length){ let cur=await sget(KEYS.sale); if(!Array.isArray(cur)) cur=(DB.sale||[]).slice();
-      cur=cur.filter(r=>!(r&&r.dealId===id)); if(await sset(KEYS.sale,cur)!==false) DB.sale=cur; }
   }
   openDeal=null; closeModal(); render(); toast('Deal deleted.'+(dropComps?' Its logged comps were removed too.':((lc.length||sc.length)?' Its comps were kept as market data.':''))); }
 function setStage(id,s){ if(s==='Passed / Lost'){ const r=prompt('Reason for passing? (kept on the deal)'); updateDeal(id,{status:s,passReason:r||''}); }
